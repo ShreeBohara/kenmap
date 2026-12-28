@@ -1,4 +1,5 @@
 import { type Layout, LEADING } from "./layout";
+import { LINE } from "./place";
 
 /**
  * The camera hangs above the land and looks down at it. From high up it is tilted and the land is
@@ -39,7 +40,7 @@ export interface Lens {
   focal: number;
 }
 
-/** In this step the way down ends when a line is this high, in pixels. */
+/** The last stop of the clicks above a page: letters appear, and hundreds of lines are in view. */
 export const DEEPEST_LINE = 8.5;
 /** From this line height on the view is flat, for every file. */
 export const FLAT_LINE = 6.5;
@@ -167,7 +168,11 @@ export function stageFor(w: number, h: number, pixels: number, layout: Layout): 
   return { w, h, home, tilt, flat: Math.max(zoomFor(FLAT_LINE), home.z + 0.3) };
 }
 
-/** The zoom at which the lines of a file are as high as this step goes. */
+/** The zoom at which a line of the map is as high as on the page. Here the way down ends. */
+export function pageZoom(cw: number, stage: Stage): number {
+  return Math.max(Math.log2(LINE / (LEADING * cw)), stage.home.z);
+}
+/** The zoom at which the lines of a file are DEEPEST_LINE high. */
 export function deepest(cw: number, stage: Stage): number {
   return Math.max(Math.log2(DEEPEST_LINE / (LEADING * cw)), stage.home.z);
 }

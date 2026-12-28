@@ -1,4 +1,5 @@
 import type { Mover } from "./mover";
+import { closer, pixelsOf } from "./wheel";
 
 export interface Hands {
   mover: Mover;
@@ -6,6 +7,8 @@ export interface Hands {
   wake(pointer?: { x: number; y: number; touch: boolean }): void;
   /** The pointer has left the map. */
   leave(): void;
+  /** The wheel was turned over the map, but there is a page above it now. Pixels, down is more. */
+  read(pixels: number): void;
 }
 
 /** Turns wheel, pointers and keys into moves. Returns a function that takes all of it back. */
@@ -34,11 +37,13 @@ export function listen(canvas: HTMLCanvasElement, hands: Hands): () => void {
     "wheel",
     (e) => {
       e.preventDefault();
+      // A browser keeps sending a swipe to where it began, even if the page has opened since.
+      if (mover.landed) {
+        if (!e.ctrlKey) hands.read(pixelsOf(e));
+        return;
+      }
       const [x, y] = at(e);
-      // Firefox may count in lines. A pinch on a touchpad arrives as a wheel with Ctrl.
-      const pixels = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
-      const step = -pixels * (e.ctrlKey ? 0.011 : 0.0026);
-      mover.scroll(Math.min(0.9, Math.max(-0.9, step)), x, y);
+      mover.scroll(closer(e), x, y);
       hands.wake({ x, y, touch: false });
     },
     { passive: false, signal },
@@ -46,7 +51,7 @@ export function listen(canvas: HTMLCanvasElement, hands: Hands): () => void {
   canvas.addEventListener(
     "pointerdown",
     (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || mover.landed) return;
       const [x, y] = at(e);
       canvas.setPointerCapture(e.pointerId);
       if (fingers.size === 0) [travelled, severalFingers] = [0, false];
@@ -93,6 +98,8 @@ export function listen(canvas: HTMLCanvasElement, hands: Hands): () => void {
     "keydown",
     (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector("dialog[open]")) return;
+      // The page has keys of its own.
+      if (mover.landed) return;
       const onMap = document.activeElement === canvas || document.activeElement === document.body;
       const middleOfMap = [mover.stage.w / 2, mover.stage.h / 2] as const;
       const arrow = {

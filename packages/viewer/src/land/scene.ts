@@ -4,12 +4,15 @@ import { ENTRIES_WIDE, type Furrows, LEVELS } from "./furrows";
 import { type Program, program, type Target, target, type Uniforms } from "./gl";
 import type { Tally } from "./ground";
 import type { Field, Layout, Placed } from "./layout";
+import { LETTERS_WIDE, setLetters } from "./letters";
 import { grain, seedOf } from "./noise";
 import type { Quality } from "./quality";
 import { PIECE_VERTEX, SCREEN_VERTEX } from "./shaders/common";
 import { COVER_FRAGMENT, FIELD_FRAGMENT } from "./shaders/fields";
 import { FOG_FRAGMENT, LAY_FRAGMENT } from "./shaders/fog";
+import { LETTER_FRAGMENT, VEIL_FRAGMENT } from "./shaders/letters";
 import { FOLDER_FRAGMENT, WATER_FRAGMENT } from "./shaders/water";
+import { SHEET, Sheet } from "./sheet";
 
 /** Everything that changes from one picture to the next. */
 export interface Moment {
@@ -24,6 +27,15 @@ export interface Moment {
   arrive: number;
   /** The lamp at the pointer, in CSS pixels, and how far the clouds lean away from it (-1 to 1). */
   lamp: { x: number; y: number; on: number; leanX: number; leanY: number };
+  /** The column that is becoming the page, or was it a moment ago. */
+  page: null | {
+    field: Field;
+    column: number;
+    /** 0 to 1: how far the page has grown out of the column. */
+    open: number;
+    /** The page has drawn its own letters over the column. */
+    covered: boolean;
+  };
 }
 
 /** The numbers of the texture units, one for each texture. */
@@ -32,6 +44,8 @@ const CLOUD = 1;
 const FURROWS = 2;
 const COVER = 3;
 const FOG = 4;
+// 5 is the sheet of letters, see sheet.ts.
+const CELLS = 6;
 export const CLOUD_SIZE = 64;
 /** Numbers per piece of land in the buffer: five groups of four. */
 const NUMBERS = 20;
@@ -46,6 +60,17 @@ interface Pieces {
   files: number[];
 }
 
+/** The letters of one file, ready to be drawn. */
+interface Lettered {
+  field: Field;
+  piece: Pieces;
+  cells: WebGLTexture;
+  wide: number;
+  across: number;
+  /** 0 to 1 while they arrive. */
+  come: number;
+}
+
 /** Draws the land with WebGL2. It knows nothing about pointers or time: every picture gets a Moment. */
 export class Scene {
   private readonly water: Program;
@@ -54,6 +79,12 @@ export class Scene {
   private readonly cover: Program;
   private readonly fog: Program;
   private readonly lay: Program;
+  private readonly letter: Program;
+  private readonly veil: Program;
+  private readonly lettered = new Map<number, Lettered>();
+  private sheet: Sheet | null = null;
+  private readonly one: { buffer: WebGLBuffer };
+  private numbersOf: (f: Field) => number[] = () => [];
   private readonly pieces: Record<"folders" | "large" | "little", Pieces>;
   private readonly blank: WebGLVertexArrayObject;
   private aspect = 1;
@@ -74,6 +105,8 @@ export class Scene {
     this.cover = program(gl, PIECE_VERTEX, COVER_FRAGMENT);
     this.fog = program(gl, SCREEN_VERTEX, FOG_FRAGMENT);
     this.lay = program(gl, SCREEN_VERTEX, LAY_FRAGMENT);
+    this.letter = program(gl, PIECE_VERTEX, LETTER_FRAGMENT);
+    this.veil = program(gl, SCREEN_VERTEX, VEIL_FRAGMENT);
     this.blank = gl.createVertexArray();
 
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -88,6 +121,7 @@ export class Scene {
 
     const eight = this.grid(8);
     const one = this.grid(1);
+    this.one = one;
     this.pieces = {
       folders: this.makePieces(eight),
       large: this.makePieces(eight),
@@ -147,11 +181,13 @@ export class Scene {
       ...[f.x, f.y, f.w, f.h, 0, 0, 1, 1, 0, 0, 0, 0],
       ...[0, seedOf(f.parcel.path), f.depth, 0, ...f.room],
     ]);
+    this.forgetLetters();
     const numbers = (f: Field) => [
       ...[f.x, f.y, f.w, f.h, f.tx - f.x, f.ty - f.y, f.cw, f.pitch],
       ...[firstLine[f.file] ?? 0, f.parcel.lines, f.cols, f.rows],
       ...[cropOf(f.parcel.path), seedOf(f.parcel.path), f.depth, evenEnd(f.file), ...f.room],
     ];
+    this.numbersOf = numbers;
     const isLarge = (f: Field) => Math.max(f.w, f.h) >= LARGE;
     this.fill(this.pieces.large, layout.fields.filter(isLarge), numbers);
     this.fill(
@@ -184,9 +220,107 @@ export class Scene {
         const lines = Math.max(1, clear + haze + fog);
         all[4 * i] = fog / lines;
         all[4 * i + 1] = haze / lines;
+        all[4 * i + 3] = this.lettered.get(file)?.come ?? 0;
       });
       gl.bindBuffer(gl.ARRAY_BUFFER, pieces.shares);
       gl.bufferData(gl.ARRAY_BUFFER, all, gl.STATIC_DRAW);
+    }
+  }
+
+  hasLetters(file: number): boolean {
+    return this.lettered.has(file);
+  }
+  /** The code of a file has arrived. Its strokes turn into letters from now on. */
+  setLetters(field: Field, lines: readonly string[], language: string) {
+    const { gl } = this;
+    this.dropLetters(field.file);
+    this.sheet ??= new Sheet(gl, this.dpr);
+    const table = setLetters(lines, language, field.pitch, this.sheet);
+    if (table.rows > (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number)) return;
+    const cells = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + CELLS);
+    gl.bindTexture(gl.TEXTURE_2D, cells);
+    gl.texImage2D(
+      ...([gl.TEXTURE_2D, 0, gl.RG16UI, LETTERS_WIDE, table.rows, 0] as const),
+      ...([gl.RG_INTEGER, gl.UNSIGNED_SHORT, table.cells] as const),
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const piece = this.makePieces(this.one);
+    this.fill(piece, [field], this.numbersOf);
+    const { wide, across } = table;
+    this.lettered.set(field.file, { field, piece, cells, wide, across, come: 0 });
+  }
+  /** Lets the letters that have just arrived fade in. Returns whether some still do. */
+  growLetters(step: number): boolean {
+    let growing = false;
+    for (const [file, l] of this.lettered) {
+      if (l.come >= 1) continue;
+      l.come = Math.min(1, l.come + step);
+      growing ||= l.come < 1;
+      this.tellField(file, l.come);
+    }
+    return growing;
+  }
+  /** The strokes of a field go as its letters come. */
+  private tellField(file: number, come: number) {
+    const { gl } = this;
+    for (const pieces of [this.pieces.large, this.pieces.little]) {
+      const i = pieces.files.indexOf(file);
+      if (i < 0) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, pieces.shares);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 16 * i + 12, new Float32Array([come]));
+    }
+  }
+  private dropLetters(file: number) {
+    const l = this.lettered.get(file);
+    if (!l) return;
+    this.tellField(file, 0);
+    this.gl.deleteTexture(l.cells);
+    this.gl.deleteBuffer(l.piece.numbers);
+    this.gl.deleteBuffer(l.piece.shares);
+    this.gl.deleteVertexArray(l.piece.shape);
+    this.lettered.delete(file);
+  }
+  /** Another window size changes the columns, and another sharpness the pictures of the letters. */
+  private forgetLetters() {
+    for (const file of [...this.lettered.keys()]) this.dropLetters(file);
+    this.sheet?.dispose();
+    this.sheet = null;
+  }
+  /** The ground of the page grows out of the column to both sides and hides the rest of the land. */
+  private drawVeil(moment: Moment, { field, column, open }: NonNullable<Moment["page"]>) {
+    const { gl, dpr } = this;
+    const { camera, lens, stage } = moment;
+    const u = this.share(this.veil, moment);
+    const wide = field.pitch * field.cw;
+    const left = (field.tx + column * wide - camera.x) * lens.scale + stage.w / 2;
+    gl.uniform2f(u.uColumn ?? null, left * dpr, (left + wide * lens.scale) * dpr);
+    gl.uniform1f(u.uOpen ?? null, open);
+    this.drawScreen();
+  }
+  /** `only`: just the column that becomes the page, over the veil. */
+  private drawLetters(moment: Moment, only: boolean) {
+    const { gl, sheet } = this;
+    const { stage, lens, camera } = moment;
+    if (!sheet || lens.t < 0.7) return;
+    sheet.ready();
+    const u = this.share(this.letter, moment);
+    gl.uniform1f(u.uApron ?? null, 0);
+    gl.uniform1i(u.uSheet ?? null, SHEET);
+    gl.uniform1i(u.uCells ?? null, CELLS);
+    const [w, h] = [stage.w / lens.scale, stage.h / lens.scale];
+    gl.uniform1i(u.uOnly ?? null, only ? (moment.page?.column ?? 0) : -1);
+    for (const { field: f, piece, cells, wide, across, come } of this.lettered.values()) {
+      if (only && f.file !== moment.page?.field.file) continue;
+      if (f.x > camera.x + w || f.x + f.w < camera.x - w) continue;
+      if (f.y > camera.y + h || f.y + f.h < camera.y - h) continue;
+      gl.activeTexture(gl.TEXTURE0 + CELLS);
+      gl.bindTexture(gl.TEXTURE_2D, cells);
+      gl.uniform2i(u.uWide ?? null, wide, across);
+      gl.uniform1f(u.uRead ?? null, come);
+      gl.bindVertexArray(piece.shape);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
     }
   }
 
@@ -240,6 +374,7 @@ export class Scene {
 
   resize(w: number, h: number, dpr: number, quality: Quality) {
     const { gl } = this;
+    if (dpr !== this.dpr) this.forgetLetters();
     this.dpr = dpr;
     this.quality = quality;
     const k = isPhone(w) ? quality.fogOnPhone : quality.fog;
@@ -273,6 +408,12 @@ export class Scene {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.share(this.lay, moment);
       this.drawScreen();
+    }
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawLetters(moment, false);
+    if (moment.page && moment.page.open > 0) {
+      this.drawVeil(moment, moment.page);
+      if (!moment.page.covered) this.drawLetters(moment, true);
     }
   }
 

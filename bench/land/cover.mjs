@@ -112,7 +112,7 @@ for (const [name, bundle] of jobs)
     });
     if (spot) await page.mouse.move(...spot);
     for (let stop = 0; spot && stop < 3; stop++) {
-      for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+      for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
       await page.waitForTimeout(200);
       await atRest(page);
       below.push(...(await lookAt(page)).filter((f) => f.share === 0));

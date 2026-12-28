@@ -68,7 +68,7 @@ layout(location=2) in vec4 aText;    // where the text begins, width of a charac
 layout(location=3) in vec4 aLines;   // first line in the tables, number of lines, columns, lines per column
 layout(location=4) in vec4 aLook;    // kind of crop, a random number, depth, end of an even line
 layout(location=5) in vec4 aRoom;    // how far each side may move out: left, top, right, bottom
-layout(location=6) in vec4 aShare;   // share of fog, haze and sun in the whole file, unused
+layout(location=6) in vec4 aShare;   // share of fog, haze and sun in the whole file, and how far its letters have arrived
 uniform float uHome;                 // the scale with the whole land in view
 uniform float uApron;                // for folders: how much water around an island is drawn too, in pixels
 out vec2 vAt, vPlace;

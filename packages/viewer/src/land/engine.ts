@@ -6,14 +6,17 @@ import type { Land } from "./data";
 import { type Furrows, placeFurrows, plantFurrows } from "./furrows";
 import { drawsInSoftware } from "./gl";
 import type { GroundFacts } from "./ground";
-import { columnWidth, type Layout, landWidth, layOut } from "./layout";
-import { Mover } from "./mover";
+import { columnWidth, type Field, type Layout, LEADING, landWidth, layOut } from "./layout";
+import { linesOf } from "./letters";
+import { type Landed, Mover } from "./mover";
 import { NamePainter } from "./namePainter";
 import { type Box, boxOf, FROM_ABOVE, type Name, wishes } from "./names";
 import { billows } from "./noise";
 import { type Parcel, plant } from "./parcels";
+import { columnOfLine } from "./place";
 import { Pace, QUALITIES } from "./quality";
 import { CLOUD_SIZE, groundNoise, type Moment, Scene } from "./scene";
+import type { Sources } from "./sources";
 import { drawStill } from "./still";
 
 /** What the words around the map need to know. */
@@ -26,9 +29,32 @@ export interface Outlook {
   still: boolean;
 }
 
+const eased = (x: number) => x * x * (3 - 2 * x);
+
 /** The wind blows this long after the last touch, in milliseconds, and then dies down. */
 const WIND = 4000;
 const WIND_FADES = 2500;
+
+/** How the engine and the page above it talk to each other. */
+export interface PageHost {
+  /** The page may open here, or the map has left it. The page has to change before the next picture. */
+  onLanded(landed: Landed | null): void;
+  /** How far the page has grown out of its column, 0 to 1. */
+  onOpen(open: number): void;
+  /** The wheel was turned over the map while the page is open. */
+  onRead(pixels: number): void;
+}
+
+/** How a page is left. */
+export type Leaving =
+  | { by: "wheel"; doublings: number; x: number; y: number }
+  | { by: "key" }
+  | { by: "path"; to: Parcel | null };
+
+/** From this height of a line on, in pixels, the code of the files in view is fetched. */
+const FETCH_LINE = 3.2;
+/** The most files that have their letters at the same time. */
+const MOST_LETTERED = 24;
 
 /** Runs the map: it owns the two canvases, decides when to draw, and draws nothing while nothing changes. */
 export class Engine {
@@ -74,6 +100,8 @@ export class Engine {
     private readonly onOutlook: (outlook: Outlook) => void,
     /** Something failed between two frames. The map has stopped. */
     private readonly onTrouble: (error: unknown) => void,
+    private readonly sources: Sources,
+    private readonly host: PageHost,
   ) {
     this.root = plant(files);
     this.noise = groundNoise();
@@ -177,6 +205,7 @@ export class Engine {
         this.lamp.here = false;
         this.wake();
       },
+      read: (pixels) => this.host.onRead(pixels),
     });
     this.fillScene();
     if (this.furrows) this.scene.setFurrows(this.furrows);
@@ -219,6 +248,7 @@ export class Engine {
     this.ground.dataset.quality = String(this.pace.level);
   }
   private resize() {
+    this.covered = false;
     this.sharpness = devicePixelRatio;
     const { w, h } = this.mover.stage;
     if (this.ground.clientWidth !== w || this.ground.clientHeight !== h) {
@@ -247,6 +277,7 @@ export class Engine {
 
   /** Something happened, so the map draws until it has come to rest again. */
   wake(pointer?: { x: number; y: number; touch: boolean }) {
+    if (this.covered) return; // Nobody sees the map.
     // On a sharper screen the window keeps its size, but the canvases need more pixels.
     if (devicePixelRatio !== this.sharpness) this.resize();
     this.touched = performance.now();
@@ -272,7 +303,7 @@ export class Engine {
   private drawFrame(now: number) {
     const ms = Math.max(0, now - this.last);
     this.last = now;
-    if (document.hidden) return;
+    if (document.hidden || this.covered) return;
     // After a hiccup things go on from where they were instead of jumping. Where every frame is
     // slow, larger steps are the lesser evil, or the fog would need half a minute to roll in.
     const slowest = this.isLowest() ? 0.4 : 0.05;
@@ -307,6 +338,19 @@ export class Engine {
       this.arrive = toOne(this.arrive, 2.4);
     }
     mover.move(seconds);
+    this.tellLanding();
+    if (this.page) {
+      const { page } = this;
+      const step = calm ? 1 : seconds / 0.42;
+      if (!mover.landed) page.open = Math.max(0, page.open - 1.3 * step);
+      else if (page.ready) page.open = Math.min(1, page.open + step);
+      if (mover.landed) this.host.onOpen(eased(page.open));
+      if (!mover.landed && page.open === 0) this.page = null;
+      // The page hides the map now. One last picture, and then the map rests.
+      if (mover.landed && page.open === 1) this.covered = true;
+    }
+    const lettering = this.scene?.growLetters(calm ? 1 : seconds / 0.35) ?? false;
+    this.fetchLetters();
     const awake = now - this.touched;
     // On the lowest level the wind would keep the whole processor busy.
     this.wind = calm || this.isLowest() ? 0 : 1 - smooth(WIND, WIND + WIND_FADES, awake);
@@ -323,6 +367,8 @@ export class Engine {
     }
     return (
       mover.isBusy() ||
+      lettering ||
+      this.page !== null ||
       this.dawn < 1 ||
       this.growing !== null ||
       (this.facts !== null && this.scene !== null && !fogReady) ||
@@ -348,13 +394,89 @@ export class Engine {
     }
   }
 
+  /** The page that lies over the map, from the moment the camera has landed until it is gone again. */
+  private page: null | { landed: Landed; open: number; ready: boolean; covered: boolean } = null;
+  /** The page hides the whole map, so there is nothing to draw. */
+  private covered = false;
+  private tellLanding() {
+    const { landed } = this.mover;
+    if (!landed || this.page?.landed === landed) return;
+    this.page = { landed, open: 0, ready: false, covered: false };
+    this.host.onLanded(landed);
+  }
+  /** The page has its code and has drawn it. Now it may grow over the land. */
+  pageReady() {
+    if (!this.page) return;
+    this.page.ready = true;
+    this.page.covered = true;
+    this.wake();
+  }
+  /** Leaves the page from a line that lies `top` pixels below the top of the window. */
+  leavePage(line: number, top: number, how: Leaving) {
+    const { mover, page } = this;
+    if (!mover.landed || !page) return;
+    page.landed = { ...page.landed, line, top };
+    page.covered = false;
+    mover.takeOff(line, top);
+    this.covered = false;
+    // The map draws the same letters in the same place, and only then does the page go.
+    this.paint(0, true);
+    this.host.onLanded(null);
+    if (how.by === "wheel") mover.scroll(how.doublings, how.x, how.y);
+    else if (how.by === "key") mover.rise(line);
+    else if (how.to) mover.flyTo(how.to);
+    else mover.flyHome();
+    this.wake();
+  }
+
+  /** Fetches the code of the files in view, closest to the middle first. */
+  private fetchLetters() {
+    const { scene, mover, sources } = this;
+    const { camera, lens, stage } = mover;
+    if (!scene || !sources.offered || lens.t < 0.5) return;
+    const [halfW, halfH] = [(0.55 * stage.w) / lens.scale, (0.55 * stage.h) / lens.scale];
+    const near: Array<{ field: Field; far: number }> = [];
+    for (const field of this.layout.fields) {
+      if (field.cw * LEADING * lens.scale < FETCH_LINE || scene.hasLetters(field.file)) continue;
+      const x = Math.max(field.x - camera.x, 0, camera.x - field.x - field.w);
+      const y = Math.max(field.y - camera.y, 0, camera.y - field.y - field.h);
+      if (x < halfW && y < halfH) near.push({ field, far: Math.hypot(x, y) });
+    }
+    near.sort((a, b) => a.far - b.far);
+    let set = false;
+    for (const { field } of near.slice(0, MOST_LETTERED)) {
+      const source = sources.now(field.file);
+      if (!source) {
+        if (this.asked.has(field.file)) continue;
+        this.asked.add(field.file);
+        sources.get(field.file).then(() => this.wake());
+      } else if (!set) {
+        // One file per picture, so that several at once don't make the map stumble.
+        const lines = linesOf(source);
+        if (lines) scene.setLetters(field, lines, this.languageOf(field.file));
+        set = lines !== null;
+      }
+    }
+  }
+  private readonly asked = new Set<number>();
+  languageOf(file: number): string {
+    return this.files.langs[this.files.lang[file] ?? 0] ?? "";
+  }
+
   private moment(): Moment {
     const { camera, lens, stage } = this.mover;
-    const eased = (x: number) => x * x * (3 - 2 * x);
+    const { page } = this;
+    const column = page ? columnOfLine(page.landed.field, page.landed.line).column : 0;
     return {
       ...{ camera, lens, stage, lamp: this.lamp, time: this.time, arrive: this.arrive },
       dawn: eased(this.dawn),
       known: eased(this.known),
+      page: page && {
+        field: page.landed.field,
+        column,
+        open: eased(page.open),
+        covered: page.covered,
+      },
     };
   }
 

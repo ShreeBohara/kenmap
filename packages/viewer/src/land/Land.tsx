@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Bundle } from "../bundle/data";
+import type { Source } from "../source";
 import { Engine, type Outlook } from "./engine";
 import type { GroundFacts, Tally } from "./ground";
 import "./land.css";
 import { LandInfo } from "./LandInfo";
 import { Legend } from "./Legend";
+import type { Landed } from "./mover";
+import { Page, type PageHandle } from "./Page";
 import type { Parcel } from "./parcels";
+import { Sources } from "./sources";
 import { useGroundFacts } from "./useGroundFacts";
 import { details, sentence, spoken } from "./words";
 
@@ -17,6 +22,13 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
   const engine = useRef<Engine | null>(null);
   const [outlook, setOutlook] = useState<Outlook>({ path: [], depth: 0, still: false });
   const [info, setInfo] = useState(false);
+  const sources = useMemo(
+    () => new Sources(bundleUrl, files, manifest),
+    [bundleUrl, files, manifest],
+  );
+  const [landed, setLanded] = useState<Landed | null>(null);
+  const [source, setSource] = useState<Source>();
+  const page = useRef<PageHandle>(null);
   const [broken, setBroken] = useState<{ error: unknown } | null>(null);
   const { facts, land, reading, failed, stopped } = useGroundFacts(data, bundleUrl);
   // An error between two frames is out of React's sight. Thrown again here, it ends in Trouble.tsx.
@@ -24,8 +36,21 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
 
   useEffect(() => {
     if (!ground.current || !paper.current) return;
-    const made = new Engine(ground.current, paper.current, files, setOutlook, (error) =>
-      setBroken({ error }),
+    const made = new Engine(
+      ...([ground.current, paper.current, files, setOutlook] as const),
+      ...([(error: unknown) => setBroken({ error }), sources] as const),
+      {
+        // At once, so that the map and the page change places between two pictures.
+        onLanded: (next) => {
+          flushSync(() => {
+            setSource(next ? sources.now(next.field.file) : undefined);
+            setLanded(next);
+          });
+          if (!next) ground.current?.focus({ preventScroll: true });
+        },
+        onOpen: (open) => page.current?.open(open),
+        onRead: (pixels) => page.current?.read(pixels),
+      },
     );
     engine.current = made;
     window.__kenmapLand = made;
@@ -33,7 +58,17 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
       engine.current = null;
       made.dispose();
     };
-  }, [files]);
+  }, [files, sources]);
+  useEffect(() => {
+    let here = true;
+    if (landed)
+      sources.get(landed.field.file).then((next) => {
+        if (here) setSource(next);
+      });
+    return () => {
+      here = false;
+    };
+  }, [landed, sources]);
   useEffect(() => {
     // Without any facts the land stays bare. The sentence says why.
     if (!reading && facts.source !== "none") engine.current?.setFacts(facts, land);
@@ -45,15 +80,17 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
     [facts, reading, failed, stopped, withoutHistory],
   );
   const { path, depth, still } = outlook;
-  const go = (act: (e: Engine) => void) => {
+  const ready = useCallback(() => engine.current?.pageReady(), []);
+  const go = (act: (e: Engine) => void, to: Parcel | null) => {
     if (!engine.current) return;
+    if (page.current) return page.current.leave({ by: "path", to });
     act(engine.current);
     engine.current.wake();
     ground.current?.focus({ preventScroll: true });
   };
 
   return (
-    <main className="land" data-depth={depth}>
+    <main className="land" data-depth={depth} data-page={landed ? "" : undefined}>
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: the map takes keys of its own. */}
       <canvas
         className="land-ground"
@@ -64,6 +101,21 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
       />
       {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: without a tabindex nothing can focus it. */}
       <canvas className="land-names" ref={paper} aria-hidden="true" />
+      {landed && engine.current && (
+        <Page
+          key={landed.field.file}
+          ref={page}
+          path={landed.field.parcel.path}
+          landed={landed}
+          source={source}
+          land={land}
+          language={engine.current.languageOf(landed.field.file)}
+          stage={engine.current.mover.stage}
+          onReady={ready}
+          onLeave={(line, top, how) => engine.current?.leavePage(line, top, how)}
+          onLine={() => {}}
+        />
+      )}
       <div className="land-shade top" />
       <div className="land-shade foot" />
       <header>
@@ -75,13 +127,13 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
         </p>
         {depth > 0 && (
           <nav data-words aria-label="Where you are">
-            <button type="button" onClick={() => go((e) => e.mover.flyHome())}>
+            <button type="button" onClick={() => go((e) => e.mover.flyHome(), null)}>
               {manifest.repo.name}
             </button>
             {path.map((parcel) => (
               <span key={parcel.path}>
                 <i aria-hidden="true">/</i>
-                <button type="button" onClick={() => go((e) => e.mover.flyTo(parcel))}>
+                <button type="button" onClick={() => go((e) => e.mover.flyTo(parcel), parcel)}>
                   {parcel.name}
                 </button>
               </span>
@@ -113,7 +165,13 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
               <br />
               needs WebGL2, which is off here.
             </>
-          ) : facts.total.every((lines) => lines === 0) ? null : depth === 0 ? (
+          ) : facts.total.every((lines) => lines === 0) ? null : landed ? (
+            <>
+              Scroll to the first line
+              <br />
+              or press Esc to go up
+            </>
+          ) : depth === 0 ? (
             <>
               Scroll or click
               <br />

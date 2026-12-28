@@ -267,7 +267,7 @@ async function checkRest(browser) {
   await atRest(page);
   assert.equal(await framesIn(page, 500), 0, "the map draws although nobody touches it");
   await page.mouse.move(600, 400);
-  await page.mouse.wheel(0, -200);
+  await page.mouse.wheel(0, 200);
   assert((await framesIn(page, 600)) > 0, "the map doesn't wake up");
   await evaluate(page, () => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
@@ -347,7 +347,7 @@ async function checkSteadyNames(browser) {
     await atRest(page);
     assert(!hasFile(await namesNow(page)), "the name stays although the pointer has left");
 
-    for (let i = 0; i < 9; i++) await page.mouse.wheel(0, -100);
+    for (let i = 0; i < 9; i++) await page.mouse.wheel(0, 100);
     await page.waitForTimeout(100); // until the page has got them all
     const deep = await checkSteady(page, `${reducedMotion}, on the way down`);
     assert(hasFile(deep), "no names of files on the way down");
@@ -400,7 +400,7 @@ async function checkWholePictures(browser) {
   // At the pointer names are whole, elsewhere they are shortened, so both ways of moving it change
   // many of them while they fade.
   for (let turn = 0; turn < 8; turn++) {
-    await page.mouse.wheel(0, -100);
+    await page.mouse.wheel(0, 100);
     await page.waitForTimeout(60);
   }
   await page.waitForTimeout(500);
@@ -484,7 +484,7 @@ async function checkNamesInMotion(browser) {
   await page.mouse.move(400, 270);
   await watch(12);
   for (let i = 0; i < 60; i++) {
-    await page.mouse.wheel(0, -20);
+    await page.mouse.wheel(0, 20);
     await watch(2);
   }
   await watch(20);
@@ -492,7 +492,7 @@ async function checkNamesInMotion(browser) {
   // Whoever turns round sees again what has just left the window. That is no flicker.
   gone.clear();
   for (let i = 0; i < 60; i++) {
-    await page.mouse.wheel(0, 20);
+    await page.mouse.wheel(0, -20);
     await watch(2);
   }
   await watch(40);
@@ -626,8 +626,8 @@ async function checkSurprises(browser) {
 
   // Reduced motion is switched on during a flight.
   await page.mouse.move(700, 450);
-  await page.mouse.wheel(0, -300);
-  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
   await atRest(page);
   await page.keyboard.press("0");
   await page.waitForTimeout(100);

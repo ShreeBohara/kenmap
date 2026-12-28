@@ -70,14 +70,14 @@ for (const [name, bundle] of jobs) {
       await page.waitForTimeout(16);
     }
   };
-  await wheel(-40, 90);
+  await wheel(40, 90);
   await page.mouse.down();
   for (let i = 0; i < 90; i++) {
     await page.mouse.move(520 + 260 * Math.sin(i / 14), 420 + 140 * Math.sin(i / 9));
     await page.waitForTimeout(16);
   }
   await page.mouse.up();
-  await wheel(40, 110);
+  await wheel(-40, 110);
   const [frames, level] = await page.evaluate(() => [
     window.frames,
     document.querySelector(".land-ground").dataset.quality,

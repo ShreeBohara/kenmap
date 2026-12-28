@@ -1,7 +1,11 @@
 import { COMMON, GROUND } from "./common";
 
+/** The heights of a line between which strokes become letters, in CSS pixels. */
+export const LETTERS_FROM = "6.0";
+export const LETTERS_AT = "9.5";
+
 /** Finds the line of code under a pixel, and what is known about it. Used by both shaders below. */
-const LINES = `
+export const LINES = `
 in vec2 vAt, vPlace;
 flat in vec4 vRect, vText, vLines, vLook, vShare;
 uniform sampler2D uFurrows;
@@ -131,6 +135,8 @@ void main() {
   float b0 = smoothstep(0.20 - e0, 0.20 + e0, y0) * smoothstep(0.74 + e0, 0.74 - e0, y0);
   float b1 = smoothstep(0.20 - e1, 0.20 + e1, y1) * smoothstep(0.74 + e1, 0.74 - e1, y1);
   float ink = l.text ? mix(in0 * b0, in1 * b1, t) : 0.0;
+  // Close to the ground the strokes make room for the letters, as soon as those are there.
+  ink *= 1.0 - vShare.w * smoothstep(${LETTERS_FROM}, ${LETTERS_AT}, cssHigh);
   // In a field of a few pixels furrows would only flicker.
   float room = smoothstep(5.0, 11.0, min(vRect.z, vRect.w) / (px * uDpr));
   ink = mix(0.34, ink, room);
