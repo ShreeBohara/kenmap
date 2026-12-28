@@ -18,6 +18,7 @@ import { Pace, QUALITIES } from "./quality";
 import { CLOUD_SIZE, groundNoise, type Moment, Scene } from "./scene";
 import type { Sources } from "./sources";
 import { drawStill } from "./still";
+import { closer } from "./wheel";
 
 /** What the words around the map need to know. */
 export interface Outlook {
@@ -39,6 +40,8 @@ const WIND_FADES = 2500;
 export interface PageHost {
   /** The page may open here, or the map has left it. The page has to change before the next picture. */
   onLanded(landed: Landed | null): void;
+  /** The camera has come to a stop. The wind may still blow. */
+  onStill(): void;
   /** How far the page has grown out of its column, 0 to 1. */
   onOpen(open: number): void;
   /** The wheel was turned over the map while the page is open. */
@@ -339,6 +342,9 @@ export class Engine {
     }
     mover.move(seconds);
     this.tellLanding();
+    const moving = mover.isBusy();
+    if (this.moved && !moving && !mover.landed) this.host.onStill();
+    this.moved = moving;
     if (this.page) {
       const { page } = this;
       const step = calm ? 1 : seconds / 0.42;
@@ -398,6 +404,7 @@ export class Engine {
   private page: null | { landed: Landed; open: number; ready: boolean; covered: boolean } = null;
   /** The page hides the whole map, so there is nothing to draw. */
   private covered = false;
+  private moved = false;
   private tellLanding() {
     const { landed } = this.mover;
     if (!landed || this.page?.landed === landed) return;
@@ -409,6 +416,11 @@ export class Engine {
     if (!this.page) return;
     this.page.ready = true;
     this.page.covered = true;
+    this.wake();
+  }
+  /** A wheel over a page that has just been left moves the map. */
+  turn(e: WheelEvent) {
+    this.mover.scroll(closer(e), e.clientX, e.clientY);
     this.wake();
   }
   /** Leaves the page from a line that lies `top` pixels below the top of the window. */

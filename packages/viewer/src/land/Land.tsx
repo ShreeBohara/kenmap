@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Bundle } from "../bundle/data";
 import type { Source } from "../source";
+import { goTo, readAddress } from "./address";
 import { Engine, type Outlook } from "./engine";
 import type { GroundFacts, Tally } from "./ground";
 import "./land.css";
@@ -26,7 +27,8 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
     () => new Sources(bundleUrl, files, manifest),
     [bundleUrl, files, manifest],
   );
-  const [landed, setLanded] = useState<Landed | null>(null);
+  const [landed, setLanded] = useState<(Landed & { visit: number }) | null>(null);
+  const visits = useRef(0);
   const [source, setSource] = useState<Source>();
   const page = useRef<PageHandle>(null);
   const [broken, setBroken] = useState<{ error: unknown } | null>(null);
@@ -42,19 +44,52 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
       {
         // At once, so that the map and the page change places between two pictures.
         onLanded: (next) => {
-          flushSync(() => {
-            setSource(next ? sources.now(next.field.file) : undefined);
-            setLanded(next);
-          });
-          if (!next) ground.current?.focus({ preventScroll: true });
+          const visit = ++visits.current;
+          if (next) {
+            flushSync(() => {
+              setSource(sources.now(next.field.file));
+              setLanded({ ...next, visit });
+            });
+            const { path } = next.field.parcel;
+            const known = readAddress(location.hash).file === path;
+            goTo({ file: path, line: next.line + 1 }, !known);
+            return;
+          }
+          page.current?.fade();
+          setTimeout(() => visits.current === visit && setLanded(null), 240);
+          ground.current?.focus({ preventScroll: true });
+        },
+        // Free moves only show in the address once the map stands still.
+        onStill: () => {
+          const path = made.mover.isHome() ? [] : made.mover.inView();
+          goTo({ folder: path.filter((p) => p.file === null).at(-1)?.path ?? "" }, false);
         },
         onOpen: (open) => page.current?.open(open),
         onRead: (pixels) => page.current?.read(pixels),
       },
     );
     engine.current = made;
+    /** Goes where the address says. */
+    const follow = (atOnce: boolean) => {
+      const { file, line, folder } = readAddress(location.hash);
+      const field = made.layout.fields.find((f) => f.parcel.path === file);
+      if (field) {
+        if (made.mover.landed) page.current?.leave({ by: "key" });
+        made.mover.open(field.parcel, line - 1, atOnce);
+      } else {
+        const to = made.layout.folders.find((f) => f.parcel.path === folder)?.parcel ?? null;
+        if (made.mover.landed) page.current?.leave({ by: "path", to });
+        else if (to) made.mover.flyTo(to);
+        else if (!atOnce) made.mover.flyHome();
+      }
+      made.wake();
+    };
+    if (location.hash) follow(true);
+    const back = () => follow(false);
+    window.addEventListener("popstate", back);
     window.__kenmapLand = made;
     return () => {
+      window.removeEventListener("popstate", back);
       engine.current = null;
       made.dispose();
     };
@@ -83,14 +118,24 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
   const ready = useCallback(() => engine.current?.pageReady(), []);
   const go = (act: (e: Engine) => void, to: Parcel | null) => {
     if (!engine.current) return;
-    if (page.current) return page.current.leave({ by: "path", to });
+    if (engine.current.mover.landed && page.current) return page.current.leave({ by: "path", to });
     act(engine.current);
     engine.current.wake();
     ground.current?.focus({ preventScroll: true });
   };
 
+  // The frame around what has the focus is for those who use the keys.
+  const [keys, setKeys] = useState(false);
+
   return (
-    <main className="land" data-depth={depth} data-page={landed ? "" : undefined}>
+    <main
+      className="land"
+      data-depth={depth}
+      data-page={landed ? "" : undefined}
+      data-keys={keys ? "" : undefined}
+      onKeyDownCapture={() => setKeys(true)}
+      onPointerDownCapture={() => setKeys(false)}
+    >
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: the map takes keys of its own. */}
       <canvas
         className="land-ground"
@@ -103,7 +148,7 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
       <canvas className="land-names" ref={paper} aria-hidden="true" />
       {landed && engine.current && (
         <Page
-          key={landed.field.file}
+          key={landed.visit}
           ref={page}
           path={landed.field.parcel.path}
           landed={landed}
@@ -112,8 +157,9 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
           language={engine.current.languageOf(landed.field.file)}
           stage={engine.current.mover.stage}
           onReady={ready}
+          onWheel={(e) => engine.current?.turn(e)}
           onLeave={(line, top, how) => engine.current?.leavePage(line, top, how)}
-          onLine={() => {}}
+          onLine={(line) => goTo({ file: landed.field.parcel.path, line: line + 1 }, false)}
         />
       )}
       <div className="land-shade top" />

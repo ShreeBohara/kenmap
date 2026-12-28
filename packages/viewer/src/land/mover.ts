@@ -152,7 +152,8 @@ export class Mover {
       return;
     }
     if (landing) {
-      landing.speed += (12 - landing.speed) * (1 - Math.exp(-seconds * 7));
+      // It keeps getting faster, or the last few pixels would take as long as all the others.
+      landing.speed += 60 * seconds;
       const k = this.calm() ? 1 : 1 - Math.exp(-seconds * landing.speed);
       const floor = pageZoom(landing.to.field.cw, this.stage);
       const z = mix(this.camera.z, floor, k);

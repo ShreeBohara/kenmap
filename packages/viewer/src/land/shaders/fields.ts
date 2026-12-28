@@ -136,7 +136,8 @@ void main() {
   float b1 = smoothstep(0.20 - e1, 0.20 + e1, y1) * smoothstep(0.74 + e1, 0.74 - e1, y1);
   float ink = l.text ? mix(in0 * b0, in1 * b1, t) : 0.0;
   // Close to the ground the strokes make room for the letters, as soon as those are there.
-  ink *= 1.0 - vShare.w * smoothstep(${LETTERS_FROM}, ${LETTERS_AT}, cssHigh);
+  float letters = vShare.w * smoothstep(${LETTERS_FROM}, ${LETTERS_AT}, cssHigh);
+  ink *= 1.0 - letters;
   // In a field of a few pixels furrows would only flicker.
   float room = smoothstep(5.0, 11.0, min(vRect.z, vRect.w) / (px * uDpr));
   ink = mix(0.34, ink, room);
@@ -178,7 +179,7 @@ void main() {
     page = mix(page, who, thread * 0.85 * uKnown);
     // The light of a line falls on the ground around it.
     vec2 off = vec2(max(max(x0.x - l.across, l.across - x0.y), 0.0) * 0.35, abs(y0 - 0.47) * s0);
-    float glow = l.text && x0.y > x0.x ? exp(-dot(off, off) * 1.6) : 0.0;
+    float glow = l.text && x0.y > x0.x ? exp(-dot(off, off) * 1.6) * (1.0 - letters) : 0.0;
     vec3 word = mix(base * 1.7 + 0.14, vec3(0.800, 0.900, 0.790), 0.72);
     page += word * glow * 0.115 * (1.0 - ink);
     page = mix(page, word, ink * 0.84);

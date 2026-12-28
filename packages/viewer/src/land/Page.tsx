@@ -19,6 +19,8 @@ import { sizeOfCode } from "./sheet";
 import { COMMENT, colours, KEYWORD, type Part, TEXT } from "./syntax";
 import { Lift } from "./wheel";
 
+/** How wide the soft front of the opening page is, in pixels. */
+const SOFT = 160;
 /** Lines per block. Only blocks near the window get numbers, colours and their strip of ground. */
 const BLOCK = 64;
 /** The first line never lies higher than this, so that the path at the top doesn't cover it. */
@@ -27,6 +29,8 @@ const HEAD = 150;
 export interface PageHandle {
   /** How far the page has grown out of its column, 0 to 1. */
   open(share: number): void;
+  /** The map has taken the letters over. What only the page has fades out. */
+  fade(): void;
   read(pixels: number): void;
   /** Leaves the page from the line that is being read. */
   leave(how: Leaving): void;
@@ -41,16 +45,21 @@ interface Props {
   language: string;
   stage: { w: number; h: number };
   onReady: () => void;
+  /** The browser may keep sending a swipe to this page after it has been left. */
+  onWheel: (e: WheelEvent) => void;
   onLeave: (line: number, top: number, how: Leaving) => void;
   onLine: (line: number) => void;
 }
 
 /** The code of one file as a document that scrolls. It begins exactly where the map has its lines. */
 export function Page(props: Props) {
-  const { ref, path, landed, source, land, language, stage, onReady, onLeave, onLine } = props;
+  const { ref, path, landed, source, land, language, stage, onReady, onWheel, onLeave, onLine } =
+    props;
   const section = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
+  const undress = useRef(() => {});
+  const gone = useRef(false);
   const [current, setCurrent] = useState(landed.line);
   const { field } = landed;
   const left = pageLeft(stage.w);
@@ -62,6 +71,10 @@ export function Page(props: Props) {
   const count = text.length;
   const tail = Math.max(stage.h * 0.55, stage.h - landed.top);
 
+  // Until the page may open, only the map is seen. React must not touch this style again.
+  useLayoutEffect(() => {
+    if (section.current) section.current.style.maskImage = "linear-gradient(transparent)";
+  }, []);
   // The blocks are plain text, one node each. React would need far too long for 37,000 lines.
   useLayoutEffect(() => {
     const [at, box] = [sheet.current, scroller.current];
@@ -81,10 +94,11 @@ export function Page(props: Props) {
     box.scrollTop = head + landed.line * LINE - landed.top;
     look();
     box.addEventListener("scroll", look, { passive: true });
-    return () => {
+    undress.current = () => {
       box.removeEventListener("scroll", look);
       dresser.end();
     };
+    return undress.current;
   }, [count, text, language, runs, head, landed]);
 
   useEffect(() => {
@@ -105,13 +119,25 @@ export function Page(props: Props) {
   };
   useImperativeHandle(ref, () => ({
     open(share) {
-      const style = section.current?.style;
-      if (!style || !section.current) return;
+      const at = section.current;
+      if (!at) return;
+      at.toggleAttribute("data-open", share >= 1);
+      if (share >= 1) {
+        at.style.maskImage = "";
+        return;
+      }
+      // The same soft front as on the map, see VEIL_FRAGMENT in shaders/letters.ts.
       const from = left - MARGIN * CHAR;
-      const right = stage.w - from - field.pitch * CHAR;
-      style.clipPath =
-        share >= 1 ? "" : `inset(0 ${(1 - share) * right}px 0 ${(1 - share) * from}px)`;
-      section.current.toggleAttribute("data-open", share >= 1);
+      const to = from + field.pitch * CHAR;
+      const front = share * (Math.max(from, stage.w - to) + SOFT);
+      const black = `#000 ${Math.min(from, from - front + SOFT)}px ${Math.max(to, to + front - SOFT)}px`;
+      const [first, last] = [from - Math.max(front, 0.1), to + Math.max(front, 0.1)];
+      at.style.maskImage = `linear-gradient(to right, transparent ${first}px, ${black}, transparent ${last}px)`;
+    },
+    fade() {
+      gone.current = true;
+      undress.current();
+      section.current?.setAttribute("data-gone", "");
     },
     read(pixels) {
       scroller.current?.scrollBy({ top: pixels, behavior: "instant" });
@@ -119,8 +145,8 @@ export function Page(props: Props) {
     leave,
   }));
 
-  const latest = useRef({ leave, onLine, current });
-  latest.current = { leave, onLine, current };
+  const latest = useRef({ leave, onLine, onWheel });
+  latest.current = { leave, onLine, onWheel };
   useEffect(() => {
     const at = section.current;
     const box = scroller.current;
@@ -131,6 +157,10 @@ export function Page(props: Props) {
     at.addEventListener(
       "wheel",
       (e) => {
+        if (gone.current) {
+          e.preventDefault();
+          return latest.current.onWheel(e);
+        }
         const first = box.scrollTop <= 0;
         const leaves = lift.turn(e, first, performance.now());
         if (e.ctrlKey || (first && e.deltaY < 0)) e.preventDefault();
@@ -142,7 +172,7 @@ export function Page(props: Props) {
     window.addEventListener(
       "keydown",
       (e) => {
-        if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+        if (gone.current || e.key !== "Escape" || document.querySelector("dialog[open]")) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         latest.current.leave({ by: "key" });
@@ -153,6 +183,7 @@ export function Page(props: Props) {
   }, []);
 
   const point = (y: number) => {
+    if (gone.current) return;
     pointer.current = y;
     setCurrent(lineNear(y));
   };
@@ -168,7 +199,6 @@ export function Page(props: Props) {
     "--left": `${left}px`,
     "--code-size": `${sizeOfCode()}px`,
     "--line": `${LINE}px`,
-    clipPath: "inset(0 100% 0 0)",
   } as CSSProperties;
   return (
     <section className="land-page" ref={section} style={style} aria-label={`Code of ${path}`}>
@@ -216,7 +246,8 @@ const NAMES = {
   [KEYWORD]: "land-keyword",
   [TEXT]: "land-text",
 } as const;
-const STRIP = ["rgb(90, 133, 78)", "rgb(105, 128, 139)", "rgb(200, 211, 212)"];
+/** Clear, haze and fog, as the map paints them on the veil. */
+const STRIP = ["rgb(89, 135, 78)", "rgb(104, 128, 139)", "rgb(197, 210, 210)"];
 
 /**
  * Gives the blocks near the window their numbers, colours and ground. The colours are highlights:
