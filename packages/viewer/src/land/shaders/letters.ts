@@ -10,6 +10,7 @@ uniform usampler2D uCells;    // for every character its letter and its colour
 uniform sampler2DArray uSheet;
 uniform ivec2 uWide;          // characters per line in the table, lines side by side
 uniform float uRead;          // 0 to 1 while the letters of this file arrive
+uniform int uSkip;            // leave this column out, because the page shows its letters. -2: none
 uniform int uOnly;            // draw just this column, with its thread, over the veil. -1: all of them
 const vec3 INKS[4] = vec3[4](${INKS.map(([, ...rgb]) => `vec3(${rgb.map((v) => v.toFixed(3)).join(",")})`).join(", ")});
 void main() {
@@ -18,10 +19,12 @@ void main() {
   float cssHigh = l.high / uDpr;
   float read = uRead * smoothstep(${LETTERS_FROM}, ${LETTERS_AT}, cssHigh);
   int column = int(floor(l.across)), line = int(l.at);
+  int own = int(floor((vAt.x - vText.x) / (vText.w * vText.z)));
+  if (own == uSkip) discard;
   if (uOnly >= 0) {
-    if (int(floor((vAt.x - vText.x) / (vText.w * vText.z))) != uOnly) discard;
-    vec2 own = fogAndHaze(furrow(l.at, 0));
-    vec3 who = vec3(0.900, 0.945, 0.950) * own.x + vec3(0.470, 0.570, 0.620) * own.y + vec3(0.400, 0.600, 0.340) * max(1.0 - own.x - own.y, 0.0);
+    if (own != uOnly) discard;
+    vec2 ground = fogAndHaze(furrow(l.at, 0));
+    vec3 who = vec3(0.900, 0.945, 0.950) * ground.x + vec3(0.470, 0.570, 0.620) * ground.y + vec3(0.400, 0.600, 0.340) * max(1.0 - ground.x - ground.y, 0.0);
     if (l.text && l.across > -2.25 && l.across < -1.50) { colour = vec4(who, 0.85 * uKnown); return; }
   }
   if (read <= 0.0 || !l.text || column < 0 || column >= uWide.x) discard;

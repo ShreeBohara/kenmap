@@ -79,7 +79,8 @@ export function colours(language: string): (line: string) => Part[] {
         at++;
         continue;
       }
-      if (line.startsWith(grammar.line, at)) {
+      // Two slashes after a backslash are the end of a pattern such as /a\//.
+      if (line.startsWith(grammar.line, at) && line[at - 1] !== "\\") {
         parts.push([at, line.length, COMMENT]);
         break;
       }

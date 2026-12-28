@@ -115,6 +115,7 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
     [facts, reading, failed, stopped, withoutHistory],
   );
   const { path, depth, still } = outlook;
+  const moved = useCallback((top: number) => engine.current?.pageMoved(top), []);
   const ready = useCallback(() => engine.current?.pageReady(), []);
   const go = (act: (e: Engine) => void, to: Parcel | null) => {
     if (!engine.current) return;
@@ -157,6 +158,7 @@ export function Land({ data, bundleUrl }: { data: Bundle; bundleUrl: URL }) {
           language={engine.current.languageOf(landed.field.file)}
           stage={engine.current.mover.stage}
           onReady={ready}
+          onMoved={moved}
           onWheel={(e) => engine.current?.turn(e)}
           onLeave={(line, top, how) => engine.current?.leavePage(line, top, how)}
           onLine={(line) => goTo({ file: landed.field.parcel.path, line: line + 1 }, false)}

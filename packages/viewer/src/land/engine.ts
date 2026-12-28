@@ -418,6 +418,10 @@ export class Engine {
     this.page.covered = true;
     this.wake();
   }
+  /** The line on which the page was opened is this far below the top of the window now. */
+  pageMoved(top: number) {
+    if (!this.covered) this.mover.follow(top);
+  }
   /** A wheel over a page that has just been left moves the map. */
   turn(e: WheelEvent) {
     this.mover.scroll(closer(e), e.clientX, e.clientY);

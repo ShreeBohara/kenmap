@@ -285,6 +285,10 @@ export class Mover {
     this.fly(this.cameraOf(to));
     if (this.flight) this.flight.to = to;
   }
+  /** The page has scrolled before it hid the whole map. The map below goes along. */
+  follow(top: number) {
+    if (this.landed) this.setCamera(this.cameraOf({ ...this.landed, top }));
+  }
   /** Leaves the page. The map is there again, with this line where the page had it. */
   takeOff(line: number, top: number) {
     if (!this.landed) return;

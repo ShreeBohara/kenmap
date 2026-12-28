@@ -45,6 +45,8 @@ interface Props {
   language: string;
   stage: { w: number; h: number };
   onReady: () => void;
+  /** Where the line is now on which the page was opened, in pixels from the top of the window. */
+  onMoved: (top: number) => void;
   /** The browser may keep sending a swipe to this page after it has been left. */
   onWheel: (e: WheelEvent) => void;
   onLeave: (line: number, top: number, how: Leaving) => void;
@@ -53,8 +55,20 @@ interface Props {
 
 /** The code of one file as a document that scrolls. It begins exactly where the map has its lines. */
 export function Page(props: Props) {
-  const { ref, path, landed, source, land, language, stage, onReady, onWheel, onLeave, onLine } =
-    props;
+  const {
+    ref,
+    path,
+    landed,
+    source,
+    land,
+    language,
+    stage,
+    onReady,
+    onMoved,
+    onWheel,
+    onLeave,
+    onLine,
+  } = props;
   const section = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -90,7 +104,10 @@ export function Page(props: Props) {
     }
     at.replaceChildren(...blocks);
     const dresser = new Dresser(blocks, text, language, runs);
-    const look = () => dresser.dress(box.scrollTop - head, box.clientHeight);
+    const look = () => {
+      dresser.dress(box.scrollTop - head, box.clientHeight);
+      onMoved(head + landed.line * LINE - box.scrollTop);
+    };
     box.scrollTop = head + landed.line * LINE - landed.top;
     look();
     box.addEventListener("scroll", look, { passive: true });
@@ -99,7 +116,7 @@ export function Page(props: Props) {
       dresser.end();
     };
     return undress.current;
-  }, [count, text, language, runs, head, landed]);
+  }, [count, text, language, runs, head, landed, onMoved]);
 
   useEffect(() => {
     if (!source) return;

@@ -312,7 +312,9 @@ export class Scene {
     const [w, h] = [stage.w / lens.scale, stage.h / lens.scale];
     gl.uniform1i(u.uOnly ?? null, only ? (moment.page?.column ?? 0) : -1);
     for (const { field: f, piece, cells, wide, across, come } of this.lettered.values()) {
-      if (only && f.file !== moment.page?.field.file) continue;
+      const page = f.file === moment.page?.field.file ? moment.page : null;
+      if (only && !page) continue;
+      gl.uniform1i(u.uSkip ?? null, page?.covered ? page.column : -2);
       if (f.x > camera.x + w || f.x + f.w < camera.x - w) continue;
       if (f.y > camera.y + h || f.y + f.h < camera.y - h) continue;
       gl.activeTexture(gl.TEXTURE0 + CELLS);
